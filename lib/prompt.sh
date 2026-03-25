@@ -74,13 +74,13 @@ curl -s -X POST "$rg_endpoint/leases" \\
   -H "Content-Type: application/json" \\
   -d '{"provider": "PROVIDER_NAME", "gpu": "GPU_TYPE", "duration_seconds": SECONDS}'
 \`\`\`
-Response: {"lease_id": "...", "status": "pending_approval"}
+Response: {"lease_id": "...", "status": "pending"}
 
 **Poll lease status (wait for human approval):**
 \`\`\`bash
 curl -s "$rg_endpoint/leases/LEASE_ID"
 \`\`\`
-Response includes: {"id": "...", "status": "approved|pending_approval|expired|revoked", "time_remaining_seconds": ...}
+Response includes: {"id": "...", "status": "approved|pending|expired|rejected", "time_remaining_seconds": ...}
 Poll every 10 seconds until status is "approved".
 
 **Submit a proposal (run a job):**
@@ -94,7 +94,7 @@ curl -s -X POST "$rg_endpoint/proposals" \\
     "resource_request": {"gpu": "GPU_TYPE", "gpu_count": 1, "timeout_seconds": SECONDS, "docker_image": "IMAGE"},
     "config": {"command": "COMMAND", "env": {}},
     "lease_id": "LEASE_ID",
-    "budget_cap_usd": null,
+    "budget_cap_usd": 0.0,
     "estimated_minutes": MINUTES
   }'
 \`\`\`

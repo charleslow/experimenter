@@ -3,12 +3,8 @@ set -euo pipefail
 
 # status.sh — Display current experiment state
 
-# Simple TOML reader
-toml_get() {
-    local file="$1"
-    local key="$2"
-    grep -E "^${key}\s*=" "$file" | head -1 | sed 's/^[^=]*=\s*//' | sed 's/^"\(.*\)"$/\1/' | sed "s/^'\(.*\)'$/\1/"
-}
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/utils.sh"
 
 do_status() {
     local toml="experiment.toml"
