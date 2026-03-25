@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="$(cd "$SCRIPT_DIR/../lib" && pwd)"
+
+usage() {
+    cat <<'EOF'
+Usage: experiment <command> [options]
+
+Commands:
+    init <name>    Scaffold a new experiment directory
+    run            Run one sprint of the experiment loop
+    status         Show current experiment state
+
+Examples:
+    experiment init my-kaggle-comp
+    experiment run
+    experiment status
+EOF
+}
+
+if [[ $# -lt 1 ]]; then
+    usage
+    exit 1
+fi
+
+COMMAND="$1"
+shift
+
+case "$COMMAND" in
+    init)
+        if [[ $# -lt 1 ]]; then
+            echo "Error: experiment init requires a name argument"
+            echo "Usage: experiment init <name>"
+            exit 1
+        fi
+        source "$LIB_DIR/init.sh"
+        do_init "$1"
+        ;;
+    run)
+        source "$LIB_DIR/run.sh"
+        do_run
+        ;;
+    status)
+        source "$LIB_DIR/status.sh"
+        do_status
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        echo "Error: unknown command '$COMMAND'"
+        usage
+        exit 1
+        ;;
+esac
