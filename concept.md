@@ -1,6 +1,6 @@
 # Experiment Harness — Concept
 
-> Sister project to [resource-gate](./concept.md). A CLI tool that orchestrates
+> Sister project to charleslow/resource-gate. A CLI tool that orchestrates
 > AI agent experiment loops, using resource-gate for gated compute access.
 
 ## Problem
@@ -17,72 +17,99 @@ all of that into a single CLI.
 
 ### Experiment
 
-A self-contained directory with code, config, and history. Created once via
-`init`, then evolved over multiple sprints.
+A git repository with code, config, data, and accumulated knowledge. Created
+once via `init`, then evolved over multiple sprints. Git commits record the
+state at each sprint boundary — no separate sprint folders.
 
 ```
 my-experiment/
 ├── experiment.toml          # experiment config (name, base image, resource profile, etc.)
+├── concept.md               # user-authored experiment concept and goals
+├── insights.md              # best up-to-date verified knowledge (carried forward)
 ├── src/                     # agent-managed code (model, training, eval scripts)
-├── data/                    # symlinks or references to datasets
-├── sprints/
-│   ├── 001/
-│   │   ├── plan.md          # what the agent proposed to do
-│   │   ├── diff.patch       # code changes made this sprint
-│   │   ├── logs/            # stdout/stderr from the run
-│   │   ├── artifacts/       # checkpoints, metrics, plots
-│   │   ├── story.md         # code-stories output for human review
-│   │   └── review.md        # human comments for next sprint
-│   └── 002/
-│       └── ...
+├── data/                    # gitignored; local shared state between sprints
 ├── resource-gate.toml       # resource-gate client config (endpoint, token)
 └── .git/
 ```
 
+**Key files:**
+
+- **concept.md** — Written by the user to describe the experiment. The agent
+  interrogates the user until it is satisfied that the concept is clear enough
+  to proceed.
+- **insights.md** — Accumulated verified knowledge from previous sprints. Only
+  contains things we know to be true and want to carry forward. Updated by the
+  agent at the end of each sprint, pruned of anything disproven.
+- **data/** — Always gitignored. Local shared state that persists between
+  sprints (checkpoints, preprocessed data, intermediate results). Can be
+  populated from remote sources (or local Docker) via resource-gate.
+
 ### Sprint
 
 One iteration of the experiment loop. The unit of work and review.
+State for each sprint is recorded as a git commit on main — no sprint branches.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                        SPRINT N                             │
 │                                                             │
-│  1. PLAN     — Agent reads review.md from sprint N-1,       │
-│                proposes plan for this sprint                 │
+│  1. PLAN     — Agent reads insights.md and review from      │
+│                previous sprint, proposes plan                │
 │                                                             │
 │  2. CODE     — Agent modifies src/ based on the plan        │
 │                                                             │
-│  3. REQUEST  — Agent submits resource proposal to           │
-│                resource-gate (GPU type, budget, timeout)     │
-│                Human approves/rejects via Telegram           │
+│  3. RUN      — Agent requests a resource-gate lease and     │
+│                runs experiments in Docker container(s).      │
+│                Agent can run as many experiments as it       │
+│                wants within the lease timeframe.             │
 │                                                             │
-│  4. RUN      — Experiment executes in Docker container       │
-│                against approved resources                    │
-│                resource-gate enforces budget & timeout        │
+│  4. REPORT   — Agent collects artifacts, updates            │
+│                insights.md with verified findings,           │
+│                generates sprint report                       │
 │                                                             │
-│  5. REPORT   — Agent collects artifacts, generates a         │
-│                code-stories summary of what changed & why    │
+│  5. REVIEW   — Human reads the report, provides feedback    │
+│                and direction for next sprint                 │
 │                                                             │
-│  6. REVIEW   — Human reads the story, writes review.md       │
-│                with comments, corrections, direction          │
-│                                                             │
+│  → Commit sprint state to main                              │
 │  → Sprint N+1 begins at step 1                              │
 └─────────────────────────────────────────────────────────────┘
 ```
 
+### Experiment Initialization Flow
+
+1. User creates `concept.md` describing the experiment goals, constraints, and
+   initial ideas.
+2. User runs `experiment init`.
+3. The agent reads `concept.md` and interrogates the user — asking clarifying
+   questions about objectives, success criteria, data sources, compute needs,
+   and constraints — until it is satisfied that the experiment is well-defined.
+4. The agent scaffolds `experiment.toml`, `src/`, and an initial `insights.md`.
+5. The experiment is ready for its first sprint.
+
 ### Resource Gate Integration
 
-The harness starts a resource-gate instance (or connects to an existing one)
-and configures the agent with a scoped token. The agent **cannot** access
-provider credentials directly — it must go through resource-gate, where the
-human approves each resource request.
+The harness connects to a resource-gate instance and configures the agent with a
+scoped token. The agent **cannot** access provider credentials directly — it
+must go through resource-gate.
 
-### Code Stories Integration
+Resource-gate now uses **lease-based resourcing**: the agent requests a time-bound
+lease (e.g., 30 minutes of A100 access) rather than individual per-request
+approvals. Within an approved lease, the agent can run as many experiments as it
+wants. This removes the friction of per-run approval while maintaining budget
+control at the lease level.
 
-At the end of each sprint, the harness invokes
-[code-stories](https://github.com/charleslow/code-stories) to generate a
-human-readable narrative of what changed and why. This is the primary artifact
-the human reviews between sprints.
+### Data Management
+
+`data/` is always gitignored and serves as local shared state between sprints.
+It can contain:
+- Downloaded datasets
+- Model checkpoints
+- Preprocessed features
+- Intermediate results
+
+Data can be pulled from remote sources (cloud storage, APIs) or local Docker
+volumes via resource-gate. The `experiment.toml` `[data]` section defines
+data sources and how to populate `data/` when starting fresh.
 
 ## CLI Interface
 
@@ -93,26 +120,22 @@ Interactive scaffolding for a new experiment.
 ```bash
 $ experiment init my-kaggle-comp
 
-Experiment name: my-kaggle-comp
-Base docker image [python:3.11-slim]: nvcr.io/nvidia/pytorch:24.01-py3
-Default GPU type [T4]: A100-40GB
-Default budget per sprint [$2.00]: $5.00
-Resource-gate endpoint [http://localhost:8420]: <enter>
-Description: Kaggle competition - predict housing prices
+# User has already written concept.md describing the experiment.
+# Agent reads it and begins asking questions:
 
-✓ Created my-kaggle-comp/
-✓ Scaffolded experiment.toml
-✓ Initialized git repo
-✓ Generated starter src/ from description using Claude CLI
-✓ Linked to resource-gate at localhost:8420
+Agent: I've read your concept.md. A few questions before we begin:
+  1. What metric will you use to measure success?
+  2. You mention tabular data — is this CSV? How large?
+  3. Any constraints on model type or training time?
+
+# ... interactive Q&A until agent is satisfied ...
+
+Agent: Got it. Scaffolding experiment now.
+  Created experiment.toml
+  Created src/ with starter code
+  Created insights.md with initial hypotheses
+  Ready for first sprint: run `experiment run`
 ```
-
-Under the hood:
-- Creates the directory structure
-- Uses `claude` CLI to generate initial `src/` scaffolding based on the
-  experiment description
-- Configures resource-gate client (endpoint, token)
-- Initializes git repo for change tracking
 
 ### `experiment run [--sprint N] [--auto]`
 
@@ -122,31 +145,30 @@ Starts or continues the experiment loop.
 $ experiment run
 
 Sprint 003 starting...
-[PLAN]    Agent reading sprint 002 review...
+[PLAN]    Agent reading insights.md and previous review...
 [PLAN]    Agent proposing plan for sprint 003...
-          → plan.md written
 
 [CODE]    Agent modifying src/...
-          → 3 files changed, diff.patch saved
+          → 3 files changed
 
-[REQUEST] Submitting resource proposal to resource-gate:
-          Provider: local | GPU: A100-40GB x1 | Budget: $3.50 | Timeout: 30m
-          ⏳ Waiting for human approval...
-          ✓ Approved
-
-[RUN]     Launching in Docker container...
+[RUN]     Requesting resource-gate lease: A100-40GB x1 | 30m
+          ⏳ Waiting for lease approval...
+          ✓ Lease granted (30m window)
+          Launching experiment 1 in Docker...
           ├── Training epoch 1/10... loss=2.341
           ├── Training epoch 2/10... loss=1.872
           └── ... (streaming logs)
-          ✓ Completed in 18m32s | Cost: $1.12
+          ✓ Experiment 1 complete (18m32s)
+          Launching experiment 2 (ablation)...
+          ✓ Experiment 2 complete (8m15s)
+          Lease expired.
 
 [REPORT]  Collecting artifacts...
-          Generating code-stories summary...
-          → story.md written
+          Updating insights.md...
+          Generating sprint report...
 
 [REVIEW]  Sprint 003 complete.
-          Open sprints/003/story.md to review.
-          Write your comments to sprints/003/review.md
+          Review the report and provide feedback.
           Then run: experiment run
 ```
 
@@ -168,44 +190,49 @@ Queries resource-gate for budget status and available providers.
 │              │     │  Orchestrates the │     │                │
 └──────┬───────┘     │  sprint loop     │     └────────────────┘
        │             │                  │
-       │ review.md   └────────┬─────────┘
+       │ feedback    └────────┬─────────┘
        │                      │
-       │          ┌───────────┴───────────┐
-       │          │                       │
-       │          ▼                       ▼
-       │   ┌──────────────┐       ┌──────────────┐
-       │   │              │       │              │
-       │   │ Resource-Gate │       │ Code-Stories │
-       └──▶│ (approval +  │       │ (sprint      │
-    approve│  budget)      │       │  summaries)  │
-           │              │       │              │
-           └──────┬───────┘       └──────────────┘
-                  │
-                  ▼
-           ┌──────────────┐
-           │ Docker /      │
-           │ Modal /       │
-           │ RunPod        │
-           └──────────────┘
+       │                      ▼
+       │              ┌──────────────┐
+       │              │              │
+       │              │ Resource-Gate │
+       └─────────────▶│ (lease-based │
+          approve      │  resourcing) │
+          lease        │              │
+                       └──────┬───────┘
+                              │
+                              ▼
+                       ┌──────────────┐
+                       │ Docker /      │
+                       │ Modal /       │
+                       │ RunPod        │
+                       └──────────────┘
 ```
 
 **Key design decisions:**
 
 1. **Claude CLI as the agent brain.** The harness calls `claude` with
-   appropriate context (previous review, current code, experiment config) rather
-   than reimplementing agent logic. This keeps the harness thin and lets Claude
-   handle reasoning.
+   appropriate context (insights, previous review, current code, experiment
+   config) rather than reimplementing agent logic. This keeps the harness thin
+   and lets Claude handle reasoning.
 
-2. **Docker for isolation.** Each sprint's RUN phase executes in a container.
-   The agent writes code locally, but execution is sandboxed. The container
-   mounts the experiment workspace read-write so artifacts are persisted.
+2. **Docker for isolation.** Each run executes in a container. The agent writes
+   code locally, but execution is sandboxed. The container mounts the experiment
+   workspace so artifacts persist to `data/`.
 
-3. **Resource-gate for the money boundary.** Every compute request goes through
-   resource-gate. The human sees what the agent wants to spend before it spends
-   it. The harness never holds provider credentials.
+3. **Resource-gate for the money boundary.** Every compute lease goes through
+   resource-gate. The human approves the lease, then the agent operates freely
+   within it. The harness never holds provider credentials.
 
-4. **Git as the changelog.** Each sprint commits its changes. The diff is
-   captured for code-stories. The full history is always recoverable.
+4. **Git as the changelog.** Each sprint commits its changes to main. The full
+   history is always recoverable via git log.
+
+5. **No sprint folders.** Git commits delineate sprints. This keeps the
+   workspace clean and avoids confusing the agent with deeply nested paths.
+
+6. **insights.md as institutional memory.** Rather than accumulating sprint
+   folders of stories and reviews, verified knowledge is distilled into a single
+   living document that the agent reads at the start of each sprint.
 
 ## experiment.toml
 
@@ -219,8 +246,7 @@ created_at = "2026-03-20T10:00:00Z"
 base_image = "nvcr.io/nvidia/pytorch:24.01-py3"
 default_gpu = "A100-40GB"
 default_gpu_count = 1
-default_timeout_seconds = 1800
-default_budget_usd = 5.00
+default_lease_minutes = 30
 
 [resource_gate]
 endpoint = "http://localhost:8420"
@@ -230,8 +256,12 @@ token_env = "EXPERIMENT_AGENT_TOKEN"   # read from env, never stored in file
 model = "claude-sonnet-4-6"
 system_prompt_file = "agent_prompt.md"  # optional custom instructions
 
-[code_stories]
-enabled = true
+[data]
+# Data sources — populated into data/ via resource-gate or direct download
+sources = [
+    { name = "train", uri = "s3://bucket/train.csv", mount = "data/train.csv" },
+    { name = "test", uri = "s3://bucket/test.csv", mount = "data/test.csv" },
+]
 ```
 
 ## Sprint Agent Context
@@ -240,35 +270,31 @@ When the agent is invoked for a sprint, it receives:
 
 1. **Experiment config** — what this experiment is about, constraints
 2. **Current src/ contents** — the code as it stands
-3. **Previous sprint's story.md** — what happened last time
-4. **Previous sprint's review.md** — human feedback and direction
-5. **Resource budget** — what it can request this sprint
+3. **insights.md** — accumulated verified knowledge from all previous sprints
+4. **Previous sprint review** — human feedback and direction (from git history)
+5. **Resource lease** — what compute window it has this sprint
 6. **Available resources** — what resource-gate offers (GPU types, providers)
 
 The agent outputs:
-1. **plan.md** — what it intends to do and why
+1. **Plan** — what it intends to do and why
 2. **Code changes** — modifications to src/
-3. **Resource request** — what compute it needs (submitted to resource-gate)
-4. **Post-run analysis** — interpretation of results, fed into code-stories
+3. **Experiment runs** — as many as needed within the lease
+4. **Updated insights.md** — new verified findings added, disproven ones removed
+5. **Sprint report** — summary of what was done and results
 
 ## Open Questions
 
-1. **How much autonomy per sprint?** Should the agent be able to run multiple
-   resource-gate proposals within a single sprint (e.g., quick eval then full
-   training), or strictly one proposal per sprint?
+1. **Sprint resumability.** If a sprint fails mid-way (e.g., during the RUN
+   step), how does it resume without re-doing earlier steps? Need some form of
+   sprint state checkpointing.
 
-2. **Dataset management.** How do datasets get into the experiment? Symlinks?
-   A data registry? Download scripts that run in the container?
+2. **Data download flow.** How exactly does resource-gate facilitate downloading
+   data back to `data/`? Does the lease include data transfer, or is that a
+   separate operation?
 
-3. **Multi-agent sprints.** Could multiple agents work on the same experiment
-   in parallel (e.g., one for feature engineering, one for model architecture)?
+3. **Auto-approve mode.** For trusted experiments under a budget ceiling, should
+   there be a mode that auto-approves lease requests below a threshold?
+   Resource-gate would need to support this.
 
-4. **Sprint branching.** Should the agent be able to propose "fork this sprint
-   into two variants" for A/B comparison runs?
-
-5. **Auto-approve mode.** For trusted experiments under a budget ceiling, should
-   there be a mode that auto-approves resource requests below a threshold?
-   (Resource-gate would need to support this.)
-
-6. **State between sprints.** Model checkpoints, preprocessed data, etc. — how
-   are these carried forward? Shared volume? Artifact registry?
+4. **Review format.** How does the human provide feedback between sprints? Free
+   text? Structured form? Inline in the terminal? Via Telegram?
